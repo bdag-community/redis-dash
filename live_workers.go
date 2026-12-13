@@ -2057,7 +2057,7 @@ func (w *liveWorkers) fetchCMCBDAGMarkets(ctx context.Context) ([]cmcMarketPair,
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "redis-dash/1.0 (+https://github.com/BlockdagEngineering/redis-dash)")
+	req.Header.Set("User-Agent", "redis-dash/1.0 (+https://github.com/bdag-community/redis-dash)")
 	resp, err := w.httpClient.Do(req)
 	if err != nil {
 		return nil, err

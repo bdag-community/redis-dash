@@ -341,7 +341,6 @@ func TestMinerControlTemplateRendersSeparateActionSurface(t *testing.T) {
 		Enabled:             true,
 		DefaultPoolURL:      "stratum+tcp://192.168.1.10:3334",
 		DefaultWorkerUser:   "0xabcdef",
-		DefaultPoolPassword: "1234",
 		ReplaceExisting:     true,
 		Rows: []map[string]string{
 			{
@@ -372,7 +371,7 @@ func TestIndexUsesSSEPipelineWithoutBrowserPolling(t *testing.T) {
 	templates := parseTemplates()
 	view := map[string]any{
 		"Title":           "Dashboard",
-		"StackReleaseTag": "pool-vtest",
+		"StackReleaseTag": "BDAG Community Release v3.0.0-rc.1",
 		"Tab": TabView{
 			Title:       "Pool Status",
 			StatusSteps: []StatusStep{{Label: "Mining", Active: true}},
@@ -398,7 +397,12 @@ func TestIndexUsesSSEPipelineWithoutBrowserPolling(t *testing.T) {
 			t.Fatalf("index missing live pipeline marker %q", expected)
 		}
 	}
-	for _, expected := range []string{`poolStatusGroupsHTML`, `Accept: "text/plain"`} {
+	for _, expected := range []string{
+		`data-live-steps="status"`, `data-live-evidence="status"`,
+		`setHTML('[data-live-steps="status"]', statusStepsHTML(payload.status_steps))`,
+		`setHTML('[data-live-evidence="status"]', metricCardsHTML([...(payload.evidence || []), ...(payload.secondary || [])]))`,
+		`Accept: "text/plain"`,
+	} {
 		if !strings.Contains(html, expected) {
 			t.Fatalf("index missing live pool/log marker %q", expected)
 		}
@@ -437,7 +441,7 @@ func TestIndexUsesDashboardSidebarShell(t *testing.T) {
 	templates := parseTemplates()
 	view := map[string]any{
 		"Title":           "Dashboard",
-		"StackReleaseTag": "pool-vtest",
+		"StackReleaseTag": "BDAG Community Release v3.0.0-rc.1",
 		"Tab": TabView{
 			Title:       "Pool Status",
 			StatusSteps: []StatusStep{{Label: "Mining", Active: true}},
@@ -458,7 +462,7 @@ func TestIndexUsesDashboardSidebarShell(t *testing.T) {
 		`class="sidebar"`,
 		`class="content-shell"`,
 		`Mining Operations Dashboard`,
-		`Release pool-vtest`,
+		`BDAG Community Release v3.0.0-rc.1`,
 		`hx-get="/tabs/overview"`,
 		`hx-get="/tabs/warnings"`,
 		`hx-get="/tabs/asic-fleet"`,
@@ -502,13 +506,12 @@ func TestLiveTabDOMContractPreservesRefreshAnchors(t *testing.T) {
 
 	cases := map[string][]string{
 		"overview": {
-			`id="tab-content" data-live-tab="overview"`,
-			`class="overview-heading">Node Status`,
-			`id="node-status-groups"`,
-			`Native Sync`,
-			`class="overview-heading">Pool Status`,
-			`id="pool-status-groups"`,
-			`Health`,
+			`id="tab-content" data-live-tab="status"`,
+			`data-live-steps="node"`,
+			`data-live-steps="status"`,
+			`data-live-evidence="node"`,
+			`id="overview-warnings"`,
+			`asic-performance-rows`,
 		},
 		"pool-earnings": {
 			`id="tab-content" data-live-tab="pool-earnings"`,
@@ -555,27 +558,6 @@ func TestLiveTabDOMContractPreservesRefreshAnchors(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestOverviewDoesNotRenderASICPerformance(t *testing.T) {
-	templates := parseTemplates()
-	view := TabView{
-		Title:       "Pool Status",
-		Node:        StatusPanel{Title: "Node Status"},
-		StatusSteps: []StatusStep{{Label: "Mining", Active: true}},
-		Evidence:    sampleEvidence(),
-	}
-
-	var buf bytes.Buffer
-	if err := templates.ExecuteTemplate(&buf, "overview", view); err != nil {
-		t.Fatalf("render overview: %v", err)
-	}
-	html := buf.String()
-	for _, forbidden := range []string{"ASIC Performance", "asicPerformanceData", "asicPerformanceChart", "asicPerformanceLegend", "asic-performance-rows"} {
-		if strings.Contains(html, forbidden) {
-			t.Fatalf("overview should not render ASIC performance marker %q: %s", forbidden, html)
-		}
 	}
 }
 
@@ -664,7 +646,6 @@ func TestPoolManagementAndLogsRemainNonLiveTabs(t *testing.T) {
 		StateTone:           "neutral",
 		DefaultPoolURL:      "stratum+tcp://192.168.1.10:3334",
 		DefaultWorkerUser:   "0xabcdef",
-		DefaultPoolPassword: "1234",
 		Rows: []map[string]string{{
 			"target": "192.168.1.100|28:e2:97:4c:e4:0a",
 			"label":  "28:E2:97:4C:E4:0A",
@@ -722,7 +703,21 @@ func TestProducerTrendRendererDrawsLinesAndSinglePointSegmentWithoutMarkers(t *t
 	html := buf.String()
 	lineDraw := strings.Index(html, `drawSmoothPath(ctx, plotted);`)
 	markerDraw := strings.Index(html, `ctx.arc(p.x, p.y, 2.4`)
-	twoPointLine := strings.Index(html, `ctx.lineTo(points[1].x, points[1].y);`)
+	// The Global tab calls the path renderer shared by charts in the index.
+	// Verify the caller in the tab and the implementation in the surrounding page.
+	var page bytes.Buffer
+	if err := templates.ExecuteTemplate(&page, "index", map[string]any{"Title": "Dashboard", "Tab": view}); err != nil {
+		t.Fatalf("render dashboard page: %v", err)
+	}
+	_, helper, ok := strings.Cut(page.String(), "function drawSmoothPath(ctx, points)")
+	if !ok {
+		t.Fatal("index is missing the shared chart renderer")
+	}
+	helper, _, _ = strings.Cut(helper, "function ")
+	if !strings.Contains(helper, "if (points.length === 2)") || !strings.Contains(helper, "ctx.moveTo(points[0].x, points[0].y);") {
+		t.Fatal("shared chart renderer must start at the first point and handle a pair")
+	}
+	twoPointLine := strings.Index(helper, `ctx.lineTo(points[1].x, points[1].y);`)
 	singlePointSegment := strings.Index(html, `if (plotted.length === 1)`)
 	if lineDraw < 0 {
 		t.Fatalf("producer trend renderer is missing line path drawing")
